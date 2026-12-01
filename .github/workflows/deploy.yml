@@ -22,15 +22,35 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
+      - name: Fetch registry credentials (Infisical OIDC)
+        id: registry
+        run: |
+          set -euo pipefail
+          OIDC_JWT=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sejun-run-infisical" | jq -r .value)
+          BODY=$(jq -n --arg id "d859f7b0-9f09-4e17-abc1-fdc5cbb6a37a" --arg jwt "$OIDC_JWT" '{identityId: $id, jwt: $jwt}')
+          INFISICAL_TOKEN=$(curl -fsS -X POST https://app.infisical.com/api/v1/auth/oidc-auth/login \
+            -H "Content-Type: application/json" -d "$BODY" | jq -r .accessToken)
+          echo "::add-mask::$INFISICAL_TOKEN"
+          USER=$(curl -fsS -H "Authorization: Bearer $INFISICAL_TOKEN" \
+            "https://app.infisical.com/api/v3/secrets/raw/REGISTRY_CI_USERNAME?workspaceId=b08281e0-ed1d-4aa3-a5f3-0fdcd92f3c5b&environment=prod&secretPath=/" | jq -r .secret.secretValue)
+          PASS=$(curl -fsS -H "Authorization: Bearer $INFISICAL_TOKEN" \
+            "https://app.infisical.com/api/v3/secrets/raw/REGISTRY_CI_PASSWORD?workspaceId=b08281e0-ed1d-4aa3-a5f3-0fdcd92f3c5b&environment=prod&secretPath=/" | jq -r .secret.secretValue)
+          echo "::add-mask::$PASS"
+          echo "username=$USER" >> "$GITHUB_OUTPUT"
+          echo "password=$PASS" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v4
         with:
           registry: registry.sejun.run
-          username: ${{ secrets.REGISTRY_USERNAME }}
-          password: ${{ secrets.REGISTRY_PASSWORD }}
+          username: ${{ steps.registry.outputs.username }}
+          password: ${{ steps.registry.outputs.password }}
       - uses: docker/build-push-action@v7
         with:
           context: .
